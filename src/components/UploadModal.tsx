@@ -25,6 +25,10 @@ import {
   type LocationSuggestion,
 } from '../lib/locationApi';
 import { makeId, normalizeTags, simpleChecksum } from '../utils/archive';
+import {
+  generateFallbackCaptionSuggestions,
+  generateFallbackTitleSuggestions,
+} from '../utils/archiveOrganizer';
 import { MAX_CLOUD_VIDEO_BYTES } from '../lib/firebase';
 import { computeHdTargetSize, HD_VIDEO_FILTER_CLASS } from '../utils/studio';
 
@@ -256,6 +260,17 @@ export function UploadModal({
   const handleSuggestTitles = async () => {
     setTitleAiBusy(true);
     setTitleAiError(null);
+    const mediaType = file?.type.startsWith('video/') ? 'video' : 'photo';
+    const fallbackTitles = () =>
+      generateFallbackTitleSuggestions({
+        mediaType,
+        location,
+        mood,
+        capturedAt,
+        existingTitle: title,
+        avoid: titleAiSuggestions,
+        count: 4,
+      });
     try {
       const imageDataUrl = await getMediaPreviewDataUrl();
       const res = await fetch('/api/ai/suggest-titles', {
@@ -264,7 +279,7 @@ export function UploadModal({
         body: JSON.stringify({
           imageDataUrl,
           fileName: file?.name,
-          mediaType: file?.type.startsWith('video/') ? 'video' : 'photo',
+          mediaType,
           location,
           mood,
           tags: tagsText,
@@ -276,21 +291,20 @@ export function UploadModal({
       });
       const contentType = res.headers.get('content-type') || '';
       if (!contentType.includes('application/json')) {
-        throw new Error('AI title suggestions require the app server with Gemini configured.');
+        setTitleAiSuggestions(fallbackTitles());
+        return;
       }
       const data = (await res.json()) as { suggestions?: string[]; error?: string };
       if (!res.ok) {
-        throw new Error(data.error || 'Could not generate title suggestions right now.');
+        setTitleAiSuggestions(fallbackTitles());
+        return;
       }
       const items = Array.isArray(data.suggestions)
         ? data.suggestions.filter((s) => typeof s === 'string' && s.trim().length > 0)
         : [];
-      if (items.length === 0) {
-        throw new Error('No title suggestions returned. Please try again.');
-      }
-      setTitleAiSuggestions(items);
-    } catch (err: any) {
-      setTitleAiError(err?.message || 'Could not generate title suggestions right now.');
+      setTitleAiSuggestions(items.length > 0 ? items : fallbackTitles());
+    } catch {
+      setTitleAiSuggestions(fallbackTitles());
     } finally {
       setTitleAiBusy(false);
     }
@@ -299,6 +313,17 @@ export function UploadModal({
   const handleSuggestCaptions = async () => {
     setAiBusy(true);
     setAiError(null);
+    const mediaType = file?.type.startsWith('video/') ? 'video' : 'photo';
+    const fallbackCaptions = () =>
+      generateFallbackCaptionSuggestions({
+        mediaType,
+        location,
+        mood,
+        capturedAt,
+        existingTitle: title,
+        avoid: aiSuggestions,
+        count: 3,
+      });
     try {
       const imageDataUrl = await getMediaPreviewDataUrl();
       const res = await fetch('/api/ai/suggest-captions', {
@@ -312,26 +337,25 @@ export function UploadModal({
           capturedAt,
           existingCaption: caption,
           imageDataUrl,
-          mediaType: file?.type.startsWith('video/') ? 'video' : 'photo',
+          mediaType,
         }),
       });
       const contentType = res.headers.get('content-type') || '';
       if (!contentType.includes('application/json')) {
-        throw new Error('AI caption suggestions require the app server with Gemini configured.');
+        setAiSuggestions(fallbackCaptions());
+        return;
       }
       const data = (await res.json()) as { suggestions?: string[]; error?: string };
       if (!res.ok) {
-        throw new Error(data.error || 'Could not generate caption suggestions right now.');
+        setAiSuggestions(fallbackCaptions());
+        return;
       }
       const items = Array.isArray(data.suggestions)
         ? data.suggestions.filter((s) => typeof s === 'string' && s.trim().length > 0)
         : [];
-      if (items.length === 0) {
-        throw new Error('No suggestions returned. Please try again.');
-      }
-      setAiSuggestions(items);
-    } catch (err: any) {
-      setAiError(err?.message || 'Could not generate caption suggestions right now.');
+      setAiSuggestions(items.length > 0 ? items : fallbackCaptions());
+    } catch {
+      setAiSuggestions(fallbackCaptions());
     } finally {
       setAiBusy(false);
     }

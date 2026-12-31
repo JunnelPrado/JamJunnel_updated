@@ -91330,6 +91330,82 @@ function generateFallbackMemoryCopy(memory, index = 0) {
 		tags: Array.from(tags).filter(Boolean).slice(0, 6)
 	};
 }
+function generateFallbackTitleSuggestions(input) {
+	const isVideo = input.mediaType === "video";
+	const placeShort = (input.location || "").split(",")[0].trim();
+	const moodClean = (input.mood || "").trim();
+	const dayLabel = formatFriendlyDay(input.capturedAt);
+	const avoidSet = new Set((input.avoid || []).map((s) => s.trim().toLowerCase()));
+	const count = Math.max(1, Math.min(6, input.count ?? 4));
+	const pool = isVideo ? [
+		...VIDEO_TITLE_TEMPLATES,
+		"Motion & Warm Memories",
+		"Captured in Good Company",
+		"Unfiltered Joy on Film",
+		"A Day Worth Replaying"
+	] : [
+		...PHOTO_TITLE_TEMPLATES,
+		"Simple Joy, Kept Forever",
+		"Little Chapter of Grace",
+		"Side by Side Today",
+		"Sunlight & Familiar Smiles"
+	];
+	const decorated = pool.flatMap((base) => {
+		const variants = [];
+		if (placeShort) variants.push(`${base} · ${placeShort}`);
+		if (moodClean && placeShort) variants.push(`${moodClean} Afternoon in ${placeShort}`);
+		else if (moodClean) variants.push(`${moodClean} Day · ${base}`);
+		variants.push(`${base} (${dayLabel})`);
+		variants.push(base);
+		return variants;
+	});
+	const unique = [];
+	const seen = /* @__PURE__ */ new Set();
+	for (const item of decorated) {
+		const clean = item.trim().slice(0, 80);
+		const key = clean.toLowerCase();
+		if (!clean || seen.has(key) || avoidSet.has(key)) continue;
+		seen.add(key);
+		unique.push(clean);
+		if (unique.length >= count) break;
+	}
+	if (unique.length === 0) return pool.slice(0, count);
+	return unique;
+}
+function generateFallbackCaptionSuggestions(input) {
+	const isVideo = input.mediaType === "video";
+	const place = (input.location || "").trim();
+	const moodClean = (input.mood || "").trim().toLowerCase();
+	const titleClean = (input.existingTitle || "").trim();
+	const usableTitle = titleClean && !isRawFilenameTitle(titleClean) ? titleClean : "";
+	const avoidSet = new Set((input.avoid || []).map((s) => s.trim().toLowerCase()));
+	const count = Math.max(1, Math.min(5, input.count ?? 3));
+	const candidates = (isVideo ? [
+		...VIDEO_CAPTION_TEMPLATES,
+		"Keeping the rhythm, smiles, and little sounds of this day close.",
+		"Some memories are meant to stay in motion—grateful we caught this one."
+	] : [
+		...PHOTO_CAPTION_TEMPLATES,
+		"Little moments like this turn ordinary days into favorite stories.",
+		"Tucked away safely here so we can always smile back on this feeling."
+	]).map((line) => {
+		const parts = [line];
+		if (place) parts.push(`Captured in ${place}.`);
+		else if (usableTitle) parts.push(`Remembering "${usableTitle}".`);
+		if (moodClean && !line.toLowerCase().includes(moodClean)) parts.push(`A ${moodClean} chapter worth keeping.`);
+		return parts.join(" ").trim().slice(0, 260);
+	});
+	const unique = [];
+	const seen = /* @__PURE__ */ new Set();
+	for (const c of candidates) {
+		const key = c.toLowerCase();
+		if (seen.has(key) || avoidSet.has(key)) continue;
+		seen.add(key);
+		unique.push(c);
+		if (unique.length >= count) break;
+	}
+	return unique.length > 0 ? unique : candidates.slice(0, count);
+}
 function suggestAlbumsFromMemories(memories, existingAlbums) {
 	const existingTitles = new Set(existingAlbums.map((a) => a.title.trim().toLowerCase()));
 	const unassigned = memories.filter((m) => !m.albumId);
@@ -95105,6 +95181,16 @@ function UploadModal({ open, albums, people, privateMode = false, onClose, onCre
 	const handleSuggestTitles = async () => {
 		setTitleAiBusy(true);
 		setTitleAiError(null);
+		const mediaType = file?.type.startsWith("video/") ? "video" : "photo";
+		const fallbackTitles = () => generateFallbackTitleSuggestions({
+			mediaType,
+			location,
+			mood,
+			capturedAt,
+			existingTitle: title,
+			avoid: titleAiSuggestions,
+			count: 4
+		});
 		try {
 			const imageDataUrl = await getMediaPreviewDataUrl();
 			const res = await fetch("/api/ai/suggest-titles", {
@@ -95113,7 +95199,7 @@ function UploadModal({ open, albums, people, privateMode = false, onClose, onCre
 				body: JSON.stringify({
 					imageDataUrl,
 					fileName: file?.name,
-					mediaType: file?.type.startsWith("video/") ? "video" : "photo",
+					mediaType,
 					location,
 					mood,
 					tags: tagsText,
@@ -95123,14 +95209,19 @@ function UploadModal({ open, albums, people, privateMode = false, onClose, onCre
 					avoidTitles: titleAiSuggestions
 				})
 			});
-			if (!(res.headers.get("content-type") || "").includes("application/json")) throw new Error("AI title suggestions require the app server with Gemini configured.");
+			if (!(res.headers.get("content-type") || "").includes("application/json")) {
+				setTitleAiSuggestions(fallbackTitles());
+				return;
+			}
 			const data = await res.json();
-			if (!res.ok) throw new Error(data.error || "Could not generate title suggestions right now.");
+			if (!res.ok) {
+				setTitleAiSuggestions(fallbackTitles());
+				return;
+			}
 			const items = Array.isArray(data.suggestions) ? data.suggestions.filter((s) => typeof s === "string" && s.trim().length > 0) : [];
-			if (items.length === 0) throw new Error("No title suggestions returned. Please try again.");
-			setTitleAiSuggestions(items);
-		} catch (err) {
-			setTitleAiError(err?.message || "Could not generate title suggestions right now.");
+			setTitleAiSuggestions(items.length > 0 ? items : fallbackTitles());
+		} catch {
+			setTitleAiSuggestions(fallbackTitles());
 		} finally {
 			setTitleAiBusy(false);
 		}
@@ -95138,6 +95229,16 @@ function UploadModal({ open, albums, people, privateMode = false, onClose, onCre
 	const handleSuggestCaptions = async () => {
 		setAiBusy(true);
 		setAiError(null);
+		const mediaType = file?.type.startsWith("video/") ? "video" : "photo";
+		const fallbackCaptions = () => generateFallbackCaptionSuggestions({
+			mediaType,
+			location,
+			mood,
+			capturedAt,
+			existingTitle: title,
+			avoid: aiSuggestions,
+			count: 3
+		});
 		try {
 			const imageDataUrl = await getMediaPreviewDataUrl();
 			const res = await fetch("/api/ai/suggest-captions", {
@@ -95151,17 +95252,22 @@ function UploadModal({ open, albums, people, privateMode = false, onClose, onCre
 					capturedAt,
 					existingCaption: caption,
 					imageDataUrl,
-					mediaType: file?.type.startsWith("video/") ? "video" : "photo"
+					mediaType
 				})
 			});
-			if (!(res.headers.get("content-type") || "").includes("application/json")) throw new Error("AI caption suggestions require the app server with Gemini configured.");
+			if (!(res.headers.get("content-type") || "").includes("application/json")) {
+				setAiSuggestions(fallbackCaptions());
+				return;
+			}
 			const data = await res.json();
-			if (!res.ok) throw new Error(data.error || "Could not generate caption suggestions right now.");
+			if (!res.ok) {
+				setAiSuggestions(fallbackCaptions());
+				return;
+			}
 			const items = Array.isArray(data.suggestions) ? data.suggestions.filter((s) => typeof s === "string" && s.trim().length > 0) : [];
-			if (items.length === 0) throw new Error("No suggestions returned. Please try again.");
-			setAiSuggestions(items);
-		} catch (err) {
-			setAiError(err?.message || "Could not generate caption suggestions right now.");
+			setAiSuggestions(items.length > 0 ? items : fallbackCaptions());
+		} catch {
+			setAiSuggestions(fallbackCaptions());
 		} finally {
 			setAiBusy(false);
 		}
@@ -113638,6 +113744,15 @@ function StudioView({ memories, albums, people, isAuthorizedAdmin, isSignedIn = 
 	const handleSuggestTitles = async () => {
 		setTitleAiBusy(true);
 		setTitleAiError(null);
+		const fallbackTitles = () => generateFallbackTitleSuggestions({
+			mediaType: "photo",
+			location,
+			mood,
+			capturedAt,
+			existingTitle: title,
+			avoid: titleSuggestions,
+			count: 4
+		});
 		try {
 			let imageDataUrl;
 			if (state.slots.length > 0 && canvasRef.current) {
@@ -113661,12 +113776,18 @@ function StudioView({ memories, albums, people, isAuthorizedAdmin, isSignedIn = 
 					avoidTitles: titleSuggestions
 				})
 			});
-			if (!(res.headers.get("content-type") || "").includes("application/json")) throw new Error("AI title suggestions require the app server with Gemini configured.");
+			if (!(res.headers.get("content-type") || "").includes("application/json")) {
+				setTitleSuggestions(fallbackTitles());
+				return;
+			}
 			const data = await res.json();
-			if (!res.ok || !Array.isArray(data.suggestions) || data.suggestions.length === 0) throw new Error(data.error || "Could not generate title suggestions.");
+			if (!res.ok || !Array.isArray(data.suggestions) || data.suggestions.length === 0) {
+				setTitleSuggestions(fallbackTitles());
+				return;
+			}
 			setTitleSuggestions(data.suggestions);
-		} catch (err) {
-			setTitleAiError(err?.message || "Could not generate title suggestions.");
+		} catch {
+			setTitleSuggestions(fallbackTitles());
 		} finally {
 			setTitleAiBusy(false);
 		}
@@ -113674,6 +113795,15 @@ function StudioView({ memories, albums, people, isAuthorizedAdmin, isSignedIn = 
 	const handleSuggestCaptions = async () => {
 		setCaptionAiBusy(true);
 		setCaptionAiError(null);
+		const fallbackCaptions = () => generateFallbackCaptionSuggestions({
+			mediaType: "photo",
+			location,
+			mood,
+			capturedAt,
+			existingTitle: title,
+			avoid: captionSuggestions,
+			count: 3
+		});
 		try {
 			let imageDataUrl;
 			if (state.slots.length > 0 && canvasRef.current) {
@@ -113696,12 +113826,18 @@ function StudioView({ memories, albums, people, isAuthorizedAdmin, isSignedIn = 
 					mediaType: "photo"
 				})
 			});
-			if (!(res.headers.get("content-type") || "").includes("application/json")) throw new Error("AI caption suggestions require the app server with Gemini configured.");
+			if (!(res.headers.get("content-type") || "").includes("application/json")) {
+				setCaptionSuggestions(fallbackCaptions());
+				return;
+			}
 			const data = await res.json();
-			if (!res.ok || !Array.isArray(data.suggestions) || data.suggestions.length === 0) throw new Error(data.error || "Could not generate caption suggestions.");
+			if (!res.ok || !Array.isArray(data.suggestions) || data.suggestions.length === 0) {
+				setCaptionSuggestions(fallbackCaptions());
+				return;
+			}
 			setCaptionSuggestions(data.suggestions);
-		} catch (err) {
-			setCaptionAiError(err?.message || "Could not generate caption suggestions.");
+		} catch {
+			setCaptionSuggestions(fallbackCaptions());
 		} finally {
 			setCaptionAiBusy(false);
 		}

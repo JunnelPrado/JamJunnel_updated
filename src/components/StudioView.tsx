@@ -81,6 +81,10 @@ import {
   type ReelMotionPreset,
 } from '../utils/reelExporter';
 import { makeId, normalizeTags, resolveAssetKey, simpleChecksum } from '../utils/archive';
+import {
+  generateFallbackCaptionSuggestions,
+  generateFallbackTitleSuggestions,
+} from '../utils/archiveOrganizer';
 import { compressImageToDataUrl, loadThumbnail } from '../lib/mediaVault';
 import {
   loadPublicThumbnail,
@@ -1765,6 +1769,16 @@ export function StudioView({
   const handleSuggestTitles = async () => {
     setTitleAiBusy(true);
     setTitleAiError(null);
+    const fallbackTitles = () =>
+      generateFallbackTitleSuggestions({
+        mediaType: 'photo',
+        location,
+        mood,
+        capturedAt,
+        existingTitle: title,
+        avoid: titleSuggestions,
+        count: 4,
+      });
     try {
       let imageDataUrl: string | undefined;
       if (state.slots.length > 0 && canvasRef.current) {
@@ -1790,15 +1804,17 @@ export function StudioView({
       });
       const ct = res.headers.get('content-type') || '';
       if (!ct.includes('application/json')) {
-        throw new Error('AI title suggestions require the app server with Gemini configured.');
+        setTitleSuggestions(fallbackTitles());
+        return;
       }
       const data = (await res.json()) as { suggestions?: string[]; error?: string };
       if (!res.ok || !Array.isArray(data.suggestions) || data.suggestions.length === 0) {
-        throw new Error(data.error || 'Could not generate title suggestions.');
+        setTitleSuggestions(fallbackTitles());
+        return;
       }
       setTitleSuggestions(data.suggestions);
-    } catch (err: any) {
-      setTitleAiError(err?.message || 'Could not generate title suggestions.');
+    } catch {
+      setTitleSuggestions(fallbackTitles());
     } finally {
       setTitleAiBusy(false);
     }
@@ -1807,6 +1823,16 @@ export function StudioView({
   const handleSuggestCaptions = async () => {
     setCaptionAiBusy(true);
     setCaptionAiError(null);
+    const fallbackCaptions = () =>
+      generateFallbackCaptionSuggestions({
+        mediaType: 'photo',
+        location,
+        mood,
+        capturedAt,
+        existingTitle: title,
+        avoid: captionSuggestions,
+        count: 3,
+      });
     try {
       let imageDataUrl: string | undefined;
       if (state.slots.length > 0 && canvasRef.current) {
@@ -1831,15 +1857,17 @@ export function StudioView({
       });
       const ct = res.headers.get('content-type') || '';
       if (!ct.includes('application/json')) {
-        throw new Error('AI caption suggestions require the app server with Gemini configured.');
+        setCaptionSuggestions(fallbackCaptions());
+        return;
       }
       const data = (await res.json()) as { suggestions?: string[]; error?: string };
       if (!res.ok || !Array.isArray(data.suggestions) || data.suggestions.length === 0) {
-        throw new Error(data.error || 'Could not generate caption suggestions.');
+        setCaptionSuggestions(fallbackCaptions());
+        return;
       }
       setCaptionSuggestions(data.suggestions);
-    } catch (err: any) {
-      setCaptionAiError(err?.message || 'Could not generate caption suggestions.');
+    } catch {
+      setCaptionSuggestions(fallbackCaptions());
     } finally {
       setCaptionAiBusy(false);
     }

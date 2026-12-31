@@ -151,6 +151,111 @@ export function generateFallbackMemoryCopy(memory: Memory, index = 0): {
   };
 }
 
+export interface LocalCopySuggestionInput {
+  mediaType?: 'photo' | 'video';
+  location?: string;
+  mood?: string;
+  capturedAt?: string;
+  existingTitle?: string;
+  avoid?: string[];
+  count?: number;
+}
+
+export function generateFallbackTitleSuggestions(input: LocalCopySuggestionInput): string[] {
+  const isVideo = input.mediaType === 'video';
+  const placeShort = (input.location || '').split(',')[0].trim();
+  const moodClean = (input.mood || '').trim();
+  const dayLabel = formatFriendlyDay(input.capturedAt);
+  const avoidSet = new Set((input.avoid || []).map((s) => s.trim().toLowerCase()));
+  const count = Math.max(1, Math.min(6, input.count ?? 4));
+
+  const pool: string[] = isVideo
+    ? [
+        ...VIDEO_TITLE_TEMPLATES,
+        'Motion & Warm Memories',
+        'Captured in Good Company',
+        'Unfiltered Joy on Film',
+        'A Day Worth Replaying',
+      ]
+    : [
+        ...PHOTO_TITLE_TEMPLATES,
+        'Simple Joy, Kept Forever',
+        'Little Chapter of Grace',
+        'Side by Side Today',
+        'Sunlight & Familiar Smiles',
+      ];
+
+  const decorated = pool.flatMap((base) => {
+    const variants: string[] = [];
+    if (placeShort) variants.push(`${base} · ${placeShort}`);
+    if (moodClean && placeShort) variants.push(`${moodClean} Afternoon in ${placeShort}`);
+    else if (moodClean) variants.push(`${moodClean} Day · ${base}`);
+    variants.push(`${base} (${dayLabel})`);
+    variants.push(base);
+    return variants;
+  });
+
+  const unique: string[] = [];
+  const seen = new Set<string>();
+  for (const item of decorated) {
+    const clean = item.trim().slice(0, 80);
+    const key = clean.toLowerCase();
+    if (!clean || seen.has(key) || avoidSet.has(key)) continue;
+    seen.add(key);
+    unique.push(clean);
+    if (unique.length >= count) break;
+  }
+
+  if (unique.length === 0) {
+    return pool.slice(0, count);
+  }
+  return unique;
+}
+
+export function generateFallbackCaptionSuggestions(input: LocalCopySuggestionInput): string[] {
+  const isVideo = input.mediaType === 'video';
+  const place = (input.location || '').trim();
+  const moodClean = (input.mood || '').trim().toLowerCase();
+  const titleClean = (input.existingTitle || '').trim();
+  const usableTitle = titleClean && !isRawFilenameTitle(titleClean) ? titleClean : '';
+  const avoidSet = new Set((input.avoid || []).map((s) => s.trim().toLowerCase()));
+  const count = Math.max(1, Math.min(5, input.count ?? 3));
+
+  const bases = isVideo
+    ? [
+        ...VIDEO_CAPTION_TEMPLATES,
+        'Keeping the rhythm, smiles, and little sounds of this day close.',
+        'Some memories are meant to stay in motion—grateful we caught this one.',
+      ]
+    : [
+        ...PHOTO_CAPTION_TEMPLATES,
+        'Little moments like this turn ordinary days into favorite stories.',
+        'Tucked away safely here so we can always smile back on this feeling.',
+      ];
+
+  const candidates = bases.map((line) => {
+    const parts = [line];
+    if (place) parts.push(`Captured in ${place}.`);
+    else if (usableTitle) parts.push(`Remembering "${usableTitle}".`);
+    if (moodClean && !line.toLowerCase().includes(moodClean)) {
+      parts.push(`A ${moodClean} chapter worth keeping.`);
+    }
+    return parts.join(' ').trim().slice(0, 260);
+  });
+
+  const unique: string[] = [];
+  const seen = new Set<string>();
+  for (const c of candidates) {
+    const key = c.toLowerCase();
+    if (seen.has(key) || avoidSet.has(key)) continue;
+    seen.add(key);
+    unique.push(c);
+    if (unique.length >= count) break;
+  }
+
+  return unique.length > 0 ? unique : candidates.slice(0, count);
+}
+
 export function suggestAlbumsFromMemories(
   memories: Memory[],
   existingAlbums: Album[]

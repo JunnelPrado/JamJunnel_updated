@@ -4,7 +4,9 @@ import type { Album, Memory } from '../types';
 import {
   buildKeepsakeChapters,
   countMemoriesNeedingPolish,
+  generateFallbackCaptionSuggestions,
   generateFallbackMemoryCopy,
+  generateFallbackTitleSuggestions,
   getMemoryPolishStatus,
   isRawFilenameTitle,
   suggestAlbumsFromMemories,
@@ -115,4 +117,37 @@ test('buildKeepsakeChapters respects album scope, favorites, and chronological f
   assert.equal(favOnly.length, 1);
   assert.equal(favOnly[0].memories.length, 1);
   assert.equal(favOnly[0].memories[0].id, '1');
+});
+
+test('generateFallbackTitleSuggestions and generateFallbackCaptionSuggestions return fresh options and honor avoid list', () => {
+  const firstTitles = generateFallbackTitleSuggestions({
+    mediaType: 'video',
+    location: 'Cebu City, PH',
+    mood: 'Warm',
+    capturedAt: '2026-12-30',
+    count: 3,
+  });
+  assert.equal(firstTitles.length, 3);
+  assert.ok(firstTitles.some((t) => t.includes('Cebu City')));
+
+  const secondTitles = generateFallbackTitleSuggestions({
+    mediaType: 'video',
+    location: 'Cebu City, PH',
+    mood: 'Warm',
+    capturedAt: '2026-12-30',
+    avoid: firstTitles,
+    count: 3,
+  });
+  assert.equal(secondTitles.length, 3);
+  assert.ok(secondTitles.every((t) => !firstTitles.includes(t)));
+
+  const captions = generateFallbackCaptionSuggestions({
+    mediaType: 'photo',
+    location: 'Tagaytay',
+    mood: 'Cozy',
+    existingTitle: 'Coffee Morning',
+    count: 3,
+  });
+  assert.equal(captions.length, 3);
+  assert.ok(captions.every((c) => c.includes('Tagaytay')));
 });

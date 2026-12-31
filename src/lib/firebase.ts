@@ -140,6 +140,16 @@ async function testConnection(db: Firestore): Promise<void> {
   }
 }
 
+let warnedPublicPermissionDenied = false;
+
+function warnPublicPermissionDenied(path: string): void {
+  if (warnedPublicPermissionDenied) return;
+  warnedPublicPermissionDenied = true;
+  console.warn(
+    `Firestore public read denied for "${path}" on project "${firebaseConfig.projectId}" (database "${firebaseConfig.firestoreDatabaseId}"). Falling back to local cache until firestore.rules is published to that database.`
+  );
+}
+
 export function subscribeAuth(callback: (user: User | null) => void): Unsubscribe {
   const fb = ensureFirebase();
   if (!fb) {
@@ -195,6 +205,10 @@ export async function checkIsAuthorizedAdmin(email: string | null | undefined): 
     const snap = await getDoc(doc(fb.db, 'admins', clean));
     return snap.exists();
   } catch (error) {
+    if (isPermissionDeniedError(error)) {
+      warnPublicPermissionDenied(path);
+      return false;
+    }
     try {
       handleFirestoreError(error, OperationType.GET, path);
     } catch {
@@ -251,6 +265,11 @@ export function subscribeAuthorizedAdmins(
     },
     (err) => {
       onError?.(err);
+      if (isPermissionDeniedError(err)) {
+        onUpdate(defaults);
+        warnPublicPermissionDenied(path);
+        return;
+      }
       try {
         handleFirestoreError(err, OperationType.LIST, path);
       } catch {
@@ -340,6 +359,10 @@ export function subscribePublicArchive(handlers: {
       },
       (error) => {
         if (!receivedServer) handlers.onStatus('local');
+        if (isPermissionDeniedError(error)) {
+          warnPublicPermissionDenied('publicMemories');
+          return;
+        }
         try {
           handleFirestoreError(error, OperationType.LIST, 'publicMemories');
         } catch {
@@ -364,6 +387,10 @@ export function subscribePublicArchive(handlers: {
       },
       (error) => {
         if (!receivedServer) handlers.onStatus('local');
+        if (isPermissionDeniedError(error)) {
+          warnPublicPermissionDenied('publicAlbums');
+          return;
+        }
         try {
           handleFirestoreError(error, OperationType.LIST, 'publicAlbums');
         } catch {
@@ -388,6 +415,10 @@ export function subscribePublicArchive(handlers: {
       },
       (error) => {
         if (!receivedServer) handlers.onStatus('local');
+        if (isPermissionDeniedError(error)) {
+          warnPublicPermissionDenied('publicPeople');
+          return;
+        }
         try {
           handleFirestoreError(error, OperationType.LIST, 'publicPeople');
         } catch {
@@ -419,6 +450,10 @@ export async function loadPublicThumbnail(id: string): Promise<string | null> {
       data.url;
     return typeof candidate === 'string' ? candidate : null;
   } catch (error) {
+    if (isPermissionDeniedError(error)) {
+      warnPublicPermissionDenied(path);
+      return null;
+    }
     try {
       handleFirestoreError(error, OperationType.GET, path);
     } catch {
@@ -473,6 +508,10 @@ export async function loadPublicPersonAvatar(id: string, version?: number): Prom
     }
     return resolved;
   } catch (error) {
+    if (isPermissionDeniedError(error)) {
+      warnPublicPermissionDenied(path);
+      return null;
+    }
     try {
       handleFirestoreError(error, OperationType.GET, path);
     } catch {
@@ -1145,6 +1184,10 @@ export async function loadPublicVideoUrl(
     publicVideoUrlCache.set(memoryId, url);
     return url;
   } catch (error) {
+    if (isPermissionDeniedError(error)) {
+      warnPublicPermissionDenied(`publicVideoChunks/${memoryId}_0`);
+      return null;
+    }
     try {
       handleFirestoreError(error, OperationType.GET, `publicVideoChunks/${memoryId}_0`);
     } catch {
@@ -1222,6 +1265,10 @@ export function subscribeHolidayConfig(
       }
     },
     (error) => {
+      if (isPermissionDeniedError(error)) {
+        warnPublicPermissionDenied(path);
+        return;
+      }
       try {
         handleFirestoreError(error, OperationType.GET, path);
       } catch {

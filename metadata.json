@@ -1,0 +1,6 @@
+{
+  "name": "Jamaica & Junnel — Memories Archive",
+  "description": "A calm photo and video archive for Jamaica & Junnel's treasured memories, enhanced with sealed Memory Capsules for writing future letters paired with archive photos.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
